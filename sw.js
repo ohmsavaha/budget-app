@@ -1,5 +1,5 @@
 // 나의 가계부 서비스워커 — 오프라인 캐시 + 푸시 알림
-const CACHE = "budget-v163";
+const CACHE = "budget-v164";
 const PET_CHARACTERS = ["huchu", "mayo", "jjajang"];
 const PET_STATES = ["idle", "eat", "sleep", "play", "groom", "sick", "love"];
 const PET_RUNTIME_ASSETS = PET_CHARACTERS.flatMap((character) => PET_STATES.flatMap((state) => [

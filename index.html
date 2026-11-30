@@ -758,6 +758,8 @@ function showApiKeySetting(){
     URL.revokeObjectURL(url);
     csvBtn.textContent=`✅ ${rows.length}건 CSV 완료`;csvBtn.disabled=false;
   };
+  const cleanBtn=h("button",{style:{width:"100%",marginTop:"8px",fontSize:"13.5px",fontWeight:"700",padding:"12px",borderRadius:"11px",border:`1px solid ${C.brand}`,color:C.brand,background:C.soft,cursor:"pointer"},onclick:()=>{ov.remove();showCleanup({mode:"review"});}},"🗂️ 거래 정리함 (골라서 일괄 수정)");
+  const undoBtn=h("button",{style:{width:"100%",marginTop:"8px",fontSize:"13.5px",fontWeight:"700",padding:"12px",borderRadius:"11px",border:`1px solid ${C.line}`,color:C.ink,background:C.w,cursor:"pointer"},onclick:()=>{ov.remove();showUndoStack();}},"⏪ 최근 작업 되돌리기");
   const dupBtn=h("button",{style:{width:"100%",marginTop:"8px",fontSize:"13.5px",fontWeight:"700",padding:"12px",borderRadius:"11px",border:`1px solid ${C.warn}`,color:C.warn,background:"#FFFBEE",cursor:"pointer"},onclick:()=>{ov.remove();showDupCleaner();}},"🧹 중복 거래 정리 (뱅샐 중복 찾기)");
   const icsBtn=h("button",{style:{width:"100%",marginTop:"8px",fontSize:"13.5px",fontWeight:"700",padding:"12px",borderRadius:"11px",border:`1px solid ${C.line}`,color:C.ink,background:C.w,cursor:"pointer"},onclick:e=>downloadPaydayICS(e.currentTarget)},"📅 결제일을 캘린더로 (.ics · 구글·아이폰)");
   const repairBtn=h("button",{style:{width:"100%",marginTop:"8px",fontSize:"13.5px",fontWeight:"700",padding:"12px",borderRadius:"11px",border:`1px solid ${C.brand}`,color:C.brand,background:C.soft,cursor:"pointer"},onclick:e=>repairSharedHousehold(e.currentTarget)},"🔗 공용 공유 복구 (다혜와 안 보이던 거래 연결)");
@@ -790,7 +792,7 @@ function showApiKeySetting(){
     ratioEl,
     shSv,
     secHd("💾 데이터"),
-    exportBtn,csvBtn,dupBtn,repairBtn,icsBtn,
+    exportBtn,csvBtn,cleanBtn,undoBtn,dupBtn,repairBtn,icsBtn,
     secHd("🔗 연동 · 공유"),
     h("div",{style:{fontSize:"11px",color:C.faint,lineHeight:"1.6",marginBottom:"2px"}},"결제일 캘린더(.ics)는 구글·아이폰 둘 다 돼요. 홈 결산의 📤로 이미지·📝로 노션 붙여넣기. iOS 단축어 자동등록은 shortcut 폴더 안내 참고."),
     secHd("🤖 고급"),
@@ -850,6 +852,25 @@ const setApp=(...nodes)=>{app.innerHTML="";nodes.flat().filter(Boolean).forEach(
 
 sb.auth.getSession().then(({data})=>{S.session=data.session;render();if(S.session)setTimeout(()=>autoSnapshot(),2500);});
 sb.auth.onAuthStateChange((_,s)=>{S.session=s;render();});
+/* v132 (2026-11-30 정근 승인) 계산 설정 서버 저장: 기기마다 따로이던 설정을 내 계정(user_settings)에도 같이 둠.
+   ① 이 기기에서 직접 정한 값은 절대 덮어쓰지 않음 — 서버 값은 '이 기기에 없던 키'와 '전에 서버에서 받아 온 뒤 이 기기에서 안 고친 키'에만 씀
+   ② 이 기기에서 바뀌면 서버에 합쳐 올림(다른 키는 그대로) ③ API 키·카드 배치·메모 같은 건 안 올림 */
+const SET_SYNC_KEYS=["spend_exclude","spend_fixed","shared_cfg","cat_budgets","classify_rules","card_groups"];
+const SET_SYNC_PREFIX=["fcshare:","fcvar:","fcsub:"];
+const setSyncOk=(k)=>!!k&&(SET_SYNC_KEYS.includes(k)||SET_SYNC_PREFIX.some(p=>k.startsWith(p)));
+const _lsSet=Storage.prototype.setItem;
+const SETSYNC={t:0,ready:false,uid:null,busy:false,at:0};
+const setSyncSrvGet=()=>{try{return JSON.parse(localStorage.getItem("setsync_srv")||"[]");}catch{return[];}};
+const setSyncSrvPut=(a)=>{try{_lsSet.call(localStorage,"setsync_srv",JSON.stringify(a));}catch{}};
+Storage.prototype.setItem=function(k,v){_lsSet.call(this,k,v);try{if(this===window.localStorage&&setSyncOk(String(k))){const a=setSyncSrvGet();if(a.includes(String(k)))setSyncSrvPut(a.filter(x=>x!==String(k)));if(SETSYNC.ready){clearTimeout(SETSYNC.t);SETSYNC.t=setTimeout(setSyncPush,1500);}}}catch{}};
+function setSyncSnap(){const o={},srvOnly=setSyncSrvGet();try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(setSyncOk(k)&&!srvOnly.includes(k)){const v=localStorage.getItem(k);if(v!=null)o[k]=v;}}}catch{}return o;}
+async function setSyncPush(){if(!SETSYNC.uid||SETSYNC.busy)return;SETSYNC.busy=true;try{const mine=setSyncSnap();const{data:cur,error:e1}=await sb.from("user_settings").select("data").eq("user_id",SETSYNC.uid).maybeSingle();if(e1)throw e1;const old=(cur&&cur.data)||{};const merged=Object.assign({},old,mine);if(cur&&JSON.stringify(merged)===JSON.stringify(old))return;const{error:e2}=await sb.from("user_settings").upsert({user_id:SETSYNC.uid,data:merged,device:String(navigator.userAgent||"").slice(0,60),updated_at:new Date().toISOString()},{onConflict:"user_id"});if(e2)throw e2;}catch(e){dlog("settings push",e);}finally{SETSYNC.busy=false;}}
+async function setSyncPull(uid){if(!uid)return;if(SETSYNC.uid&&SETSYNC.uid!==uid){SETSYNC.ready=false;}SETSYNC.uid=uid;SETSYNC.at=Date.now();let n=0;try{const{data,error}=await sb.from("user_settings").select("data").eq("user_id",uid).maybeSingle();if(!error){const srv=(data&&data.data)||{},srvOnly=setSyncSrvGet();for(const k of Object.keys(srv)){if(!setSyncOk(k)||typeof srv[k]!=="string")continue;const cur=localStorage.getItem(k);if(cur==null||(srvOnly.includes(k)&&cur!==srv[k])){_lsSet.call(localStorage,k,srv[k]);if(!srvOnly.includes(k))srvOnly.push(k);n++;}}setSyncSrvPut(srvOnly);}}catch(e){dlog("settings pull",e);}SETSYNC.ready=true;await setSyncPush();if(n)render();}
+sb.auth.onAuthStateChange((ev,s)=>{if(s&&s.user&&s.user.id){if(SETSYNC.uid!==s.user.id)setTimeout(()=>setSyncPull(s.user.id),1200);}else{SETSYNC.uid=null;SETSYNC.ready=false;}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&SETSYNC.uid&&Date.now()-SETSYNC.at>60000)setSyncPull(SETSYNC.uid);});
+setInterval(()=>{if(SETSYNC.uid&&Date.now()-SETSYNC.at>30*60000)setSyncPull(SETSYNC.uid);},5*60000);
+/* v133: 비서실 PC 돈 요약이 "설정 미확인"일 때 이 앱의 설정 받기를 한 번 부를 수 있게(받기만 · 내 계정 안) */
+window.__setSyncPull=()=>SETSYNC.uid?setSyncPull(SETSYNC.uid):Promise.resolve();
 
 function render(){
   if(S.session===undefined){setApp(h("div",{class:"center"},h("div",{class:"spin"})));return;}
@@ -1100,8 +1121,8 @@ function renderDash(){
       h("div",{style:{display:"flex",alignItems:"center",gap:"9px"}},
         h("span",{style:{fontSize:"21px"}},isPetTab?"🐾":(SN[Number(S.curYm.split("-")[1])]||"📒")),
         isPetTab
-          ?h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v163"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em"}},"고양이 육성방"))
-          :h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v163"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
+          ?h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v164"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em"}},"고양이 육성방"))
+          :h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v164"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
       ),
       isPetTab
         ?h("div",{class:"pet-header-save","aria-label":"육성 데이터 저장 위치"},"이 기기에 안전 저장")
@@ -1344,6 +1365,78 @@ async function downloadPaydayICS(btn){
   }catch(e){toast("캘린더 파일 생성 실패: "+(e.message||e),false);}
   finally{if(btn){btn.disabled=false;btn.textContent="📅 결제일을 아이폰 캘린더로 (.ics)";}}
 }
+// ── ⏪ 실행 취소 (되돌리기 스택) ──
+// kind:"delete" → rows(전체 행)를 다시 insert / kind:"update" → rows[{id,before:{...}}]를 되돌림
+const getUndoStack=()=>{try{return JSON.parse(localStorage.getItem("undo_stack")||"[]");}catch{return[];}};
+const setUndoStack=(a)=>{try{localStorage.setItem("undo_stack",JSON.stringify(a.slice(0,15)));}catch{}};
+function pushUndo(label,rows,kind){
+  if(!rows||!rows.length)return null;
+  const e={id:"u"+Date.now()+Math.random().toString(36).slice(2,6),label,kind:kind||"delete",rows,at:new Date().toISOString()};
+  const st=getUndoStack();st.unshift(e);setUndoStack(st);
+  return e;
+}
+async function runUndo(e){
+  if(!e)return{ok:false,msg:"되돌릴 작업이 없어요"};
+  try{
+    if(e.kind==="delete"){
+      const rows=e.rows.map(r=>{const c={...r};delete c.created_at;delete c.updated_at;return c;});
+      const{error}=await sb.from("transactions").insert(rows);
+      if(error)throw error;
+    }else{
+      for(const r of e.rows){
+        const{error}=await sb.from("transactions").update(r.before).eq("id",r.id);
+        if(error)throw error;
+      }
+    }
+    setUndoStack(getUndoStack().filter(x=>x.id!==e.id));
+    return{ok:true,msg:`⏪ 되돌렸어요 — ${e.label}`};
+  }catch(err){return{ok:false,msg:"되돌리기 실패: "+(err.message||err)};}
+}
+// 되돌리기 버튼이 달린 토스트
+function toastUndo(msg,entry,onDone){
+  document.querySelectorAll(".app-toast").forEach(e=>e.remove());
+  const btn=h("button",{style:{marginLeft:"10px",flexShrink:"0",fontSize:"12px",fontWeight:"800",color:"#FFD98A",background:"rgba(255,255,255,.14)",border:"none",borderRadius:"8px",padding:"6px 10px",cursor:"pointer"}},"⏪ 실행 취소");
+  const t=h("div",{class:"app-toast",style:{position:"fixed",bottom:"90px",left:"50%",transform:"translateX(-50%)",background:C.ink,color:"#fff",fontSize:"13px",fontWeight:"700",padding:"12px 14px 12px 18px",borderRadius:"12px",boxShadow:"0 6px 22px rgba(0,0,0,.28)",zIndex:"200",maxWidth:"92%",display:"flex",alignItems:"center",lineHeight:"1.5",opacity:"0",transition:"opacity .2s,transform .2s"}},h("span",{style:{minWidth:"0"}},msg),btn);
+  btn.onclick=async()=>{
+    btn.disabled=true;btn.textContent="…";
+    const r=await runUndo(entry);
+    t.remove();toast(r.msg,r.ok);
+    if(r.ok&&onDone)await onDone();
+  };
+  document.body.append(t);
+  requestAnimationFrame(()=>{t.style.opacity="1";t.style.transform="translateX(-50%) translateY(-4px)";});
+  setTimeout(()=>{if(t.isConnected){t.style.opacity="0";setTimeout(()=>t.remove(),250);}},7000);
+}
+function showUndoStack(){
+  const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.42)",display:"flex",alignItems:"center",justifyContent:"center",padding:"16px",zIndex:"72"}});
+  const sh=h("div",{style:{width:"100%",maxWidth:"460px",background:C.w,borderRadius:"20px",padding:"18px 20px 24px",maxHeight:"82vh",overflowY:"auto"}});
+  const draw=()=>{
+    sh.innerHTML="";
+    sh.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"6px"}},
+      h("span",{style:{fontSize:"16px",fontWeight:"800"}},"⏪ 최근 작업 되돌리기"),
+      h("button",{style:{fontSize:"20px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:()=>ov.remove()},"✕")));
+    sh.append(h("div",{style:{fontSize:"11.5px",color:C.sub,lineHeight:"1.6",marginBottom:"12px"}},"삭제·일괄수정한 작업을 되돌릴 수 있어요. 최근 15개까지 보관돼요."));
+    const st=getUndoStack();
+    if(!st.length){sh.append(empty("되돌릴 작업이 없어요."));return;}
+    st.forEach(e=>{
+      const when=new Date(e.at);const ago=Math.round((Date.now()-when.getTime())/60000);
+      sh.append(h("div",{style:{display:"flex",alignItems:"center",gap:"10px",padding:"11px 2px",borderBottom:`1px solid ${C.line}`}},
+        h("div",{style:{flex:"1",minWidth:"0"}},
+          h("div",{style:{fontSize:"13px",fontWeight:"700",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},e.label),
+          h("div",{style:{fontSize:"10.5px",color:C.faint,marginTop:"2px"}},`${e.rows.length}건 · ${ago<1?"방금":ago<60?ago+"분 전":Math.round(ago/60)+"시간 전"} · ${e.kind==="delete"?"삭제 복구":"수정 되돌림"}`)),
+        h("button",{style:{flexShrink:"0",fontSize:"12px",fontWeight:"800",color:C.brand,background:C.soft,border:"none",borderRadius:"8px",padding:"7px 12px",cursor:"pointer"},onclick:async(ev)=>{
+          ev.currentTarget.disabled=true;ev.currentTarget.textContent="…";
+          const r=await runUndo(e);toast(r.msg,r.ok);
+          if(r.ok){await loadMonth();homeReload();}
+          draw();
+        }},"되돌리기")));
+    });
+    sh.append(h("button",{style:{width:"100%",marginTop:"14px",fontSize:"12px",fontWeight:"700",color:C.faint,background:"transparent",border:`1px dashed ${C.line}`,borderRadius:"10px",padding:"10px",cursor:"pointer"},onclick:()=>{if(!confirm("되돌리기 기록을 모두 비울까요?\n(이미 반영된 데이터는 그대로예요)"))return;setUndoStack([]);draw();}},"기록 비우기"));
+  };
+  draw();
+  ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  ov.append(sh);document.body.append(ov);
+}
 // ── 🔗 공용 거래 공유 복구: household_id 없는 공용 거래를 가구에 연결(다혜와 공유) ──
 async function repairSharedHousehold(btn){
   const orig=btn?btn.textContent:"";
@@ -1382,6 +1475,409 @@ async function copyMonthReportMd(st,cfg){
     document.body.append(ov);ta.select();toast("전체 선택해서 복사하세요",false);
   }
 }
+// ── 🏷️ 이벤트(태그) 모아보기: 고양이 병원비·여행·이사처럼 한 사건에 계속 나가는 돈을 묶어서 추적 ──
+const SYS_TAGS=/^(이체|정산|원구매|할부통합|분할|단축어입력)$/;
+function tagsOf(t){return ((t.memo||"").match(/#([가-힣A-Za-z0-9_]+)/g)||[]).map(s=>s.slice(1)).filter(x=>!SYS_TAGS.test(x));}
+async function loadEventTxns(){
+  const since=shYm(S.curYm,-23)+"-01";
+  let rows=[],from=0;
+  while(true){
+    const{data,error}=await sb.from("transactions").select("*").ilike("memo","%#%").gte("date",since).order("date",{ascending:false}).range(from,from+999);
+    if(error)break;if(!data||!data.length)break;rows=rows.concat(data);if(data.length<1000)break;from+=1000;
+  }
+  return rows.filter(t=>tagsOf(t).length>0);
+}
+function showEventHub(){
+  const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.44)",display:"flex",alignItems:"center",justifyContent:"center",padding:"14px",zIndex:"74"}});
+  const sh=h("div",{style:{width:"100%",maxWidth:"520px",maxHeight:"88vh",background:C.w,borderRadius:"20px",display:"flex",flexDirection:"column",overflow:"hidden"}});
+  sh.append(h("div",{style:{padding:"16px 20px 10px",flexShrink:"0",borderBottom:`1px solid ${C.line}`,display:"flex",justifyContent:"space-between",alignItems:"center"}},
+    h("div",{},h("div",{style:{fontSize:"16px",fontWeight:"800"}},"🏷️ 이벤트 모아보기"),
+      h("div",{style:{fontSize:"11px",color:C.sub,marginTop:"2px"}},"태그로 묶인 지출을 한눈에 · 최근 2년")),
+    h("button",{style:{fontSize:"22px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:()=>ov.remove()},"✕")));
+  const body=h("div",{style:{flex:"1",overflowY:"auto",padding:"10px 18px 22px"}});
+  sh.append(body);body.append(h("div",{class:"center"},h("div",{class:"spin"})));
+  ov.append(sh);document.body.append(ov);
+  (async()=>{
+    const rows=await loadEventTxns();
+    const byTag={};
+    rows.forEach(t=>{tagsOf(t).forEach(tg=>{
+      const g=byTag[tg]||(byTag[tg]={tag:tg,txns:[],total:0,cats:{}});
+      if(kindOf(t.type)==="spend"){g.total+=Number(t.amount)||0;g.cats[t.category||"기타"]=(g.cats[t.category||"기타"]||0)+(Number(t.amount)||0);}
+      g.txns.push(t);
+    });});
+    const list=Object.values(byTag).sort((a,b)=>b.total-a.total);
+    body.innerHTML="";
+    if(!list.length){
+      body.append(empty("아직 태그가 없어요.\n거래를 열어 메모 옆 🏷️에서 태그를 붙이거나,\n정리함에서 여러 건을 골라 한 번에 붙일 수 있어요."));
+      body.append(h("button",{style:{width:"100%",marginTop:"10px",fontSize:"13px",fontWeight:"700",color:C.brand,background:C.soft,border:`1px solid ${C.brand}`,borderRadius:"11px",padding:"12px",cursor:"pointer"},onclick:()=>{ov.remove();showCleanup({mode:"month"});}},"🗂️ 정리함에서 태그 붙이기 →"));
+      return;
+    }
+    body.append(h("div",{style:{fontSize:"11.5px",color:C.sub,marginBottom:"10px",lineHeight:"1.6"}},"이벤트를 탭하면 상세 내역·N빵 정산·카톡 공유를 할 수 있어요."));
+    list.forEach(g=>{
+      const dates=g.txns.map(t=>t.date).filter(Boolean).sort();
+      const topCat=Object.entries(g.cats).sort((a,b)=>b[1]-a[1])[0];
+      const c=topCat?(CM[topCat[0]]||CM["기타"]):CM["기타"];
+      body.append(h("div",{style:{display:"flex",alignItems:"center",gap:"12px",padding:"13px 14px",borderRadius:"14px",border:`1px solid ${C.line}`,marginBottom:"9px",cursor:"pointer",background:C.w},
+        onclick:()=>{ov.remove();showEventDetail(g.tag);}},
+        h("div",{style:{width:"42px",height:"42px",borderRadius:"12px",background:c.c+"1A",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"20px",flexShrink:"0"}},c.i),
+        h("div",{style:{flex:"1",minWidth:"0"}},
+          h("div",{style:{fontSize:"14px",fontWeight:"800",color:"#8B4FB2",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},"#"+g.tag),
+          h("div",{style:{fontSize:"11px",color:C.sub,marginTop:"2px"}},`${g.txns.length}건${dates.length?` · ${dates[0].slice(5)} ~ ${dates[dates.length-1].slice(5)}`:""}`)),
+        h("div",{style:{textAlign:"right",flexShrink:"0"}},
+          h("div",{class:"num",style:{fontSize:"15px",fontWeight:"800"}},W(g.total)),
+          h("div",{style:{fontSize:"10.5px",color:C.faint,marginTop:"1px"}},"상세 ›"))));
+    });
+  })();
+}
+// 이벤트 상세 + N빵 정산 + 공유
+function showEventDetail(tag){
+  const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.46)",display:"flex",alignItems:"center",justifyContent:"center",padding:"12px",zIndex:"76"}});
+  const sh=h("div",{style:{width:"100%",maxWidth:"540px",height:"92vh",background:C.w,borderRadius:"20px",display:"flex",flexDirection:"column",overflow:"hidden"}});
+  let txns=[],sel=new Set(),n=2,names=["나","상대"],payer="나";
+  const head=h("div",{style:{padding:"15px 18px 8px",flexShrink:"0",borderBottom:`1px solid ${C.line}`}});
+  const body=h("div",{style:{flex:"1",overflowY:"auto",padding:"10px 16px 18px"}});
+  const foot=h("div",{style:{flexShrink:"0",borderTop:`1px solid ${C.line}`,padding:"11px 16px 14px",background:"#FBFAF7"}});
+  head.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
+    h("div",{style:{minWidth:"0"}},h("div",{style:{fontSize:"17px",fontWeight:"800",color:"#8B4FB2"}},"#"+tag),
+      h("div",{style:{fontSize:"11px",color:C.sub,marginTop:"2px"}},"고른 거래만 N빵 계산돼요")),
+    h("button",{style:{fontSize:"22px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:async()=>{ov.remove();await loadMonth();homeReload();}},"✕")));
+  const sumBox=h("div",{style:{padding:"9px 0 4px"}});head.append(sumBox);
+  const selTotal=()=>txns.filter(t=>sel.has(t.id)).reduce((s,t)=>s+(Number(t.amount)||0),0);
+  const drawSum=()=>{
+    const tot=selTotal(),per=n>0?Math.round(tot/n):0,recv=tot-per;
+    sumBox.innerHTML="";
+    sumBox.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"baseline"}},
+      h("span",{style:{fontSize:"11.5px",color:C.sub,fontWeight:"700"}},`선택 ${sel.size}건 합계`),
+      h("span",{class:"num",style:{fontSize:"19px",fontWeight:"800"}},W(tot))));
+  };
+  const drawFoot=()=>{
+    const tot=selTotal(),per=n>0?Math.round(tot/n):0,recv=tot-per;
+    foot.innerHTML="";
+    const stepper=h("div",{style:{display:"flex",alignItems:"center",gap:"8px"}},
+      h("span",{style:{fontSize:"12px",fontWeight:"700",color:C.sub}},"👥 나눌 인원"),
+      h("button",{style:{width:"30px",height:"30px",borderRadius:"999px",border:`1px solid ${C.line}`,background:C.w,fontSize:"16px",cursor:"pointer"},onclick:()=>{if(n>1){n--;names=names.slice(0,n);drawFoot();}}},"−"),
+      h("span",{class:"num",style:{fontSize:"15px",fontWeight:"800",minWidth:"26px",textAlign:"center"}},n+"명"),
+      h("button",{style:{width:"30px",height:"30px",borderRadius:"999px",border:`1px solid ${C.line}`,background:C.w,fontSize:"16px",cursor:"pointer"},onclick:()=>{if(n<10){n++;names.push("상대"+(n-1));drawFoot();}}},"＋"));
+    foot.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"9px"}},stepper,
+      h("div",{style:{textAlign:"right"}},h("div",{style:{fontSize:"10px",color:C.faint}},"1인당"),h("div",{class:"num",style:{fontSize:"16px",fontWeight:"800",color:C.brand}},W(per)))));
+    if(tot>0)foot.append(h("div",{style:{fontSize:"11.5px",color:C.sub,background:C.soft,borderRadius:"9px",padding:"8px 11px",marginBottom:"9px",lineHeight:"1.5"}},
+      `내가 먼저 냈다면 → 나머지 ${n-1}명한테 총 `,h("b",{class:"num",style:{color:C.brand}},W(recv)),` 받으면 정산 끝`));
+    const act=(lb,fn,primary)=>h("button",{style:{flex:"1",fontSize:"12.5px",fontWeight:"800",padding:"11px 6px",borderRadius:"11px",border:primary?"none":`1px solid ${C.line}`,background:primary?C.brand:C.w,color:primary?"#fff":C.ink,cursor:"pointer"},onclick:fn},lb);
+    foot.append(h("div",{style:{display:"flex",gap:"7px"}},
+      act("💬 카톡 공유",()=>shareEventText(tag,txns.filter(t=>sel.has(t.id)),n),true),
+      act("🖼️ 이미지",()=>shareEventImage(tag,txns.filter(t=>sel.has(t.id)),n)),
+      act("💸 받을 돈 걸기",async(ev)=>{
+        if(tot<=0||n<2){toast("거래를 고르고 인원을 2명 이상으로 해주세요",false);return;}
+        const b=ev.currentTarget;b.disabled=true;b.textContent="…";
+        const{error}=await sb.from("dutch_splits").insert({user_id:S.session.user.id,household_id:S.householdId||null,
+          date:td(),place:"#"+tag,total:tot,my_share:per,to_receive:recv,is_shared:false,received:false});
+        if(error){toast("실패: "+error.message,false);b.disabled=false;b.textContent="💸 받을 돈 걸기";return;}
+        try{const{data:ds}=await sb.from("dutch_splits").select("*").eq("received",false);S.pendingSplits=ds||[];}catch{}
+        toast(`💸 #${tag} 받을 돈 ${W(recv)} 걸었어요!`);drawFoot();
+      })));
+  };
+  const draw=()=>{
+    body.innerHTML="";
+    if(!txns.length){body.append(empty("이 태그의 거래가 없어요."));return;}
+    const allOn=txns.every(t=>sel.has(t.id));
+    body.append(h("div",{style:{display:"flex",gap:"8px",alignItems:"center",marginBottom:"8px"}},
+      h("button",{style:{fontSize:"11.5px",fontWeight:"700",color:C.brand,background:C.soft,border:"none",borderRadius:"7px",padding:"6px 10px",cursor:"pointer"},onclick:()=>{if(allOn)sel.clear();else txns.forEach(t=>sel.add(t.id));draw();drawSum();drawFoot();}},allOn?"전체 해제":"전체 선택"),
+      h("span",{style:{fontSize:"11px",color:C.faint}},`${txns.length}건 중 ${sel.size}건 선택`)));
+    txns.forEach(t=>{
+      const on=sel.has(t.id),c=CM[t.category]||CM["기타"];
+      body.append(h("div",{style:{display:"flex",alignItems:"center",gap:"10px",padding:"9px 8px",borderRadius:"10px",background:on?C.soft:"transparent",border:`1px solid ${on?C.brand:"transparent"}`,cursor:"pointer",marginBottom:"2px"},
+        onclick:()=>{if(on)sel.delete(t.id);else sel.add(t.id);draw();drawSum();drawFoot();}},
+        h("div",{style:{width:"19px",height:"19px",borderRadius:"6px",border:`2px solid ${on?C.brand:C.line}`,background:on?C.brand:C.w,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"12px",fontWeight:"800",flexShrink:"0"}},on?"✓":""),
+        h("span",{style:{fontSize:"15px",flexShrink:"0"}},c.i),
+        h("div",{style:{flex:"1",minWidth:"0"}},
+          h("div",{style:{fontSize:"13px",fontWeight:"600",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},t.merchant||t.category||t.type),
+          h("div",{style:{fontSize:"10.5px",color:C.sub,marginTop:"1px"}},`${(t.date||"").slice(5)} · ${t.account} · ${t.category||"기타"}`)),
+        h("span",{class:"num",style:{fontSize:"13px",fontWeight:"700",flexShrink:"0"}},W(t.amount)),
+        h("button",{style:{flexShrink:"0",fontSize:"11px",color:C.faint,background:"transparent",border:"none",cursor:"pointer",padding:"4px"},onclick:(ev)=>{ev.stopPropagation();showEditTxn(t,async()=>{await load();});}},"✏️")));
+    });
+  };
+  const load=async()=>{
+    body.innerHTML="";body.append(h("div",{class:"center"},h("div",{class:"spin"})));
+    const all=await loadEventTxns();
+    txns=all.filter(t=>tagsOf(t).includes(tag)&&kindOf(t.type)==="spend");
+    sel=new Set(txns.map(t=>t.id));
+    draw();drawSum();drawFoot();
+  };
+  sh.append(head,body,foot);ov.append(sh);document.body.append(ov);
+  load();
+}
+// 정산 텍스트 공유 (카카오톡·문자 등)
+function shareEventText(tag,list,n){
+  if(!list.length){toast("거래를 먼저 골라주세요",false);return;}
+  const tot=list.reduce((s,t)=>s+(Number(t.amount)||0),0);
+  const per=Math.round(tot/Math.max(1,n)),recv=tot-per;
+  const dates=list.map(t=>t.date).filter(Boolean).sort();
+  const lines=[`🏷️ #${tag} 정산`,"",
+    `📅 ${dates[0]||""} ~ ${dates[dates.length-1]||""} · ${list.length}건`,
+    `💰 총 ${W(tot)}`,""];
+  list.slice(0,12).forEach(t=>lines.push(`• ${(t.date||"").slice(5)} ${t.merchant||t.category||""} ${W(t.amount)}`));
+  if(list.length>12)lines.push(`• … 외 ${list.length-12}건`);
+  lines.push("","━━━━━━━━━━",`👥 ${n}명이 나눠요`,`1인당 ${W(per)}`,"",
+    `제가 먼저 결제했어요 🙏`,`→ ${W(per)}씩 보내주시면 정산 완료!`);
+  const text=lines.join("\n");
+  if(navigator.share){navigator.share({title:`#${tag} 정산`,text}).catch(e=>{if(e&&e.name!=="AbortError")copyText(text);});}
+  else copyText(text);
+}
+function copyText(text){
+  navigator.clipboard.writeText(text).then(()=>toast("📋 정산 내용을 복사했어요! 카톡에 붙여넣기 하세요"))
+    .catch(()=>{
+      const ta=h("textarea",{style:{position:"fixed",inset:"0",width:"100%",height:"100%",zIndex:"99",fontSize:"12px",padding:"44px 16px"}});ta.value=text;
+      const o=h("div",{style:{position:"fixed",inset:"0",zIndex:"98",background:C.w}},h("button",{style:{position:"fixed",top:"8px",right:"12px",zIndex:"100",fontSize:"22px",background:"transparent",border:"none",cursor:"pointer"},onclick:()=>o.remove()},"✕"),ta);
+      document.body.append(o);ta.select();toast("전체 선택 후 복사하세요",false);
+    });
+}
+// 정산 이미지 공유
+async function shareEventImage(tag,list,n){
+  if(!list.length){toast("거래를 먼저 골라주세요",false);return;}
+  try{
+    const tot=list.reduce((s,t)=>s+(Number(t.amount)||0),0);
+    const per=Math.round(tot/Math.max(1,n)),recv=tot-per;
+    const show=list.slice(0,7);
+    const CW=380,CH=310+show.length*26,scale=2;
+    const cv=document.createElement("canvas");cv.width=CW*scale;cv.height=CH*scale;
+    const x=cv.getContext("2d");if(!x.roundRect)x.roundRect=function(a,b,c,d){this.rect(a,b,c,d);return this;};
+    x.scale(scale,scale);
+    x.fillStyle="#F6F4EF";x.fillRect(0,0,CW,CH);
+    x.fillStyle="#fff";x.strokeStyle="#ECE7DD";x.lineWidth=1;
+    x.beginPath();x.roundRect(14,14,CW-28,CH-28,18);x.fill();x.stroke();
+    x.textBaseline="top";
+    x.fillStyle="#8B4FB2";x.font="800 19px -apple-system,'Apple SD Gothic Neo',sans-serif";x.fillText("#"+tag,34,38);
+    const dates=list.map(t=>t.date).filter(Boolean).sort();
+    x.fillStyle="#8C857A";x.font="600 11px sans-serif";
+    x.fillText(`${dates[0]||""} ~ ${dates[dates.length-1]||""} · ${list.length}건`,34,64);
+    x.fillStyle="#28251F";x.font="800 30px sans-serif";x.fillText(W(tot),34,84);
+    let yy=132;
+    x.strokeStyle="#ECE7DD";x.beginPath();x.moveTo(34,yy-10);x.lineTo(CW-34,yy-10);x.stroke();
+    show.forEach(t=>{
+      const c=CM[t.category]||CM["기타"];
+      x.fillStyle="#28251F";x.font="600 12px sans-serif";
+      const nm=`${(t.date||"").slice(5)} ${c.i} ${(t.merchant||t.category||"").slice(0,14)}`;
+      x.fillText(nm,34,yy);
+      x.textAlign="right";x.font="700 12px sans-serif";x.fillText(W(t.amount),CW-34,yy);x.textAlign="left";
+      yy+=26;
+    });
+    if(list.length>show.length){x.fillStyle="#B7B0A4";x.font="600 11px sans-serif";x.fillText(`… 외 ${list.length-show.length}건`,34,yy);yy+=24;}
+    yy+=6;
+    x.fillStyle="#EEF6F1";x.beginPath();x.roundRect(30,yy,CW-60,74,14);x.fill();
+    x.fillStyle="#1E6E52";x.font="700 12px sans-serif";x.fillText(`👥 ${n}명이 나눠요`,46,yy+14);
+    x.font="800 24px sans-serif";x.fillText(`1인당 ${W(per)}`,46,yy+34);
+    x.fillStyle="#B7B0A4";x.font="600 10px sans-serif";x.fillText("🐾 나의 가계부",34,CH-34);
+    const blob=await new Promise(res=>cv.toBlob(res,"image/png"));
+    const file=new File([blob],`${tag}_정산.png`,{type:"image/png"});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      try{await navigator.share({files:[file],title:`#${tag} 정산`});return;}catch(e){if(e&&e.name==="AbortError")return;}
+    }
+    const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=file.name;a.click();URL.revokeObjectURL(url);
+    toast("🖼️ 정산 이미지를 저장했어요");
+  }catch(e){toast("이미지 생성 실패: "+(e.message||e),false);}
+}
+// ── ✂️ 거래 분할: 한 번 결제한 걸 여러 카테고리·계정으로 나누기 (예: 코스트코에서 공용+개인 같이 산 경우) ──
+function showSplitTxn(t,onDone){
+  const total=Number(t.amount)||0;
+  let parts=[{amount:Math.round(total/2),category:t.category||"기타",account:t.account||"개인"},
+             {amount:total-Math.round(total/2),category:t.category||"기타",account:t.account==="공용"?"개인":"공용"}];
+  const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.45)",display:"flex",alignItems:"center",justifyContent:"center",padding:"16px",zIndex:"75"}});
+  const sh=h("div",{style:{width:"100%",maxWidth:"480px",background:C.w,borderRadius:"20px",padding:"18px 20px 24px",maxHeight:"88vh",overflowY:"auto"}});
+  const listEl=h("div",{});
+  const sumEl=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"11px 12px",borderRadius:"11px",marginTop:"10px",fontSize:"12.5px",fontWeight:"800"}});
+  const saveBtn=h("button",{style:{width:"100%",marginTop:"12px",background:C.brand,color:"#fff",fontSize:"14.5px",fontWeight:"800",padding:"13px",borderRadius:"12px",border:"none",cursor:"pointer"}},"✂️ 나누기 저장");
+  const refresh=()=>{
+    const sum=parts.reduce((s,p)=>s+(Number(p.amount)||0),0);
+    const diff=total-sum,ok=diff===0;
+    sumEl.style.background=ok?C.soft:"#FEF2EE";
+    sumEl.innerHTML="";
+    sumEl.append(h("span",{style:{color:ok?C.brand:C.over}},ok?"✅ 금액이 딱 맞아요":`⚠️ ${diff>0?"부족":"초과"} ${W(Math.abs(diff))}`),
+      h("span",{class:"num",style:{color:ok?C.brand:C.over}},`${W(sum)} / ${W(total)}`));
+    saveBtn.disabled=!ok||parts.length<2;
+    saveBtn.style.opacity=(!ok||parts.length<2)?".45":"1";
+    saveBtn.style.cursor=(!ok||parts.length<2)?"not-allowed":"pointer";
+  };
+  const draw=()=>{
+    listEl.innerHTML="";
+    parts.forEach((p,i)=>{
+      const amtEl=h("input",{type:"number",inputmode:"numeric",value:p.amount,class:"num",style:{width:"100%",border:`1px solid ${C.line}`,borderRadius:"9px",padding:"9px 10px",fontSize:"13.5px",fontWeight:"700"}});
+      amtEl.oninput=()=>{parts[i].amount=Math.max(0,Math.round(Number(amtEl.value)||0));refresh();};
+      const catSel=h("select",{style:{flex:"1",minWidth:"0",border:`1px solid ${C.line}`,borderRadius:"9px",padding:"9px 8px",fontSize:"12.5px",background:C.w}});
+      CATS.forEach(c=>{const o=h("option",{value:c.n},c.i+" "+c.n);if(c.n===p.category)o.selected=true;catSel.append(o);});
+      catSel.onchange=()=>{parts[i].category=catSel.value;};
+      const accSel=h("select",{style:{width:"78px",flexShrink:"0",border:`1px solid ${C.line}`,borderRadius:"9px",padding:"9px 6px",fontSize:"12.5px",background:C.w}});
+      ["개인","공용"].forEach(a=>{const o=h("option",{value:a},a);if(a===p.account)o.selected=true;accSel.append(o);});
+      accSel.onchange=()=>{parts[i].account=accSel.value;};
+      const rmBtn=parts.length>2?h("button",{style:{flexShrink:"0",fontSize:"14px",color:C.faint,background:"transparent",border:"none",cursor:"pointer",padding:"4px 2px"},onclick:()=>{parts.splice(i,1);draw();refresh();}},"✕"):"";
+      listEl.append(h("div",{style:{background:"#F6F4EF",borderRadius:"12px",padding:"10px 11px",marginBottom:"8px"}},
+        h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"6px"}},
+          h("span",{style:{fontSize:"11px",fontWeight:"800",color:C.sub}},`${i+1}번째 조각`),rmBtn),
+        amtEl,
+        h("div",{style:{display:"flex",gap:"6px",marginTop:"6px"}},catSel,accSel)));
+    });
+  };
+  sh.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"6px"}},
+    h("span",{style:{fontSize:"16px",fontWeight:"800"}},"✂️ 거래 나누기"),
+    h("button",{style:{fontSize:"20px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:()=>ov.remove()},"✕")));
+  sh.append(h("div",{style:{fontSize:"11.5px",color:C.sub,lineHeight:"1.6",marginBottom:"12px"}},
+    `${t.merchant||t.category||"이 거래"} ${W(total)} 를 나눠요. 한 번 결제했지만 공용·개인이 섞였거나 카테고리가 여러 개일 때 써요.`));
+  sh.append(listEl);
+  sh.append(h("button",{style:{width:"100%",fontSize:"12.5px",fontWeight:"700",color:C.brand,background:C.w,border:`1px dashed ${C.brand}`,borderRadius:"10px",padding:"10px",cursor:"pointer"},onclick:()=>{
+    const used=parts.reduce((s,p)=>s+(Number(p.amount)||0),0);
+    parts.push({amount:Math.max(0,total-used),category:t.category||"기타",account:t.account||"개인"});draw();refresh();
+  }},"＋ 조각 추가"));
+  sh.append(sumEl,saveBtn);
+  saveBtn.onclick=async()=>{
+    saveBtn.disabled=true;saveBtn.textContent="저장 중…";
+    try{
+      const base={date:t.date,type:t.type,merchant:t.merchant,payment_method:t.payment_method,user_id:S.session.user.id};
+      const tag=" #분할";
+      const memoBase=(t.memo||"").replace(/\s*#분할/g,"").trim();
+      // 1) 첫 조각 = 원 거래 수정 (되돌리기 위해 이전 값 보관)
+      const before={id:t.id,before:{amount:t.amount,category:t.category,account:t.account,household_id:t.household_id,memo:t.memo}};
+      const p0=parts[0];
+      const{error:e1}=await sb.from("transactions").update({amount:p0.amount,category:p0.category,account:p0.account,
+        household_id:p0.account==="공용"?(S.householdId||null):null,memo:(memoBase+tag).trim()}).eq("id",t.id);
+      if(e1)throw e1;
+      // 2) 나머지 조각 = 새 거래
+      const ins=parts.slice(1).map(p=>({...base,amount:p.amount,category:p.category,account:p.account,
+        household_id:p.account==="공용"?(S.householdId||null):null,memo:(memoBase+tag).trim()}));
+      const{data:newRows,error:e2}=await sb.from("transactions").insert(ins).select();
+      if(e2)throw e2;
+      // 되돌리기: 새로 만든 건 삭제 대상, 원본은 값 복원 — 두 항목으로 스택에 쌓음
+      if(newRows&&newRows.length)pushUndo(`분할 취소 · ${t.merchant||"거래"} (새 조각 ${newRows.length}건)`,newRows,"delete");
+      pushUndo(`분할 전 금액 복원 · ${t.merchant||"거래"}`,[before],"update");
+      ov.remove();toast(`✂️ ${parts.length}조각으로 나눴어요`);
+      if(onDone)await onDone();
+    }catch(err){toast("분할 실패: "+(err.message||err),false);saveBtn.disabled=false;saveBtn.textContent="✂️ 나누기 저장";}
+  };
+  draw();refresh();
+  ov.append(sh);document.body.append(ov);
+}
+// ── 🗂️ 거래 정리함: 다중선택 + 일괄수정 (가져오기로 어질러진 거래 청소용) ──
+function showCleanup(opt){
+  const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.42)",display:"flex",alignItems:"center",justifyContent:"center",padding:"12px",zIndex:"70"}});
+  const sh=h("div",{style:{width:"100%",maxWidth:"620px",height:"90vh",background:C.w,borderRadius:"20px",display:"flex",flexDirection:"column",overflow:"hidden"}});
+  let mode=(opt&&opt.mode)||"review", q="", rows=[], sel=new Set(), touched=false, loading=false;
+  const needsReview=t=>((t.category||"기타")==="기타")||!(t.merchant||"").trim()||/#단축어입력/.test(t.memo||"");
+  // 헤더
+  const head=h("div",{style:{padding:"14px 18px 8px",flexShrink:"0",borderBottom:`1px solid ${C.line}`}});
+  head.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"10px"}},
+    h("div",{},h("div",{style:{fontSize:"16px",fontWeight:"800"}},"🗂️ 거래 정리함"),h("div",{style:{fontSize:"11px",color:C.sub,marginTop:"2px"}},"골라서 한 번에 고쳐요")),
+    h("button",{style:{fontSize:"22px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:async()=>{ov.remove();if(touched){await loadMonth();homeReload();}}},"✕")));
+  const chipRow=h("div",{style:{display:"flex",gap:"6px",overflowX:"auto",paddingBottom:"8px"}});
+  const modes=[["review","⚠️ 확인 필요"],["month","📅 이번 달"],["shared","🤝 공용"],["all","전체"]];
+  const drawChips=()=>{chipRow.innerHTML="";modes.forEach(([k,lb])=>{const on=mode===k;chipRow.append(h("button",{style:{flexShrink:"0",fontSize:"12px",fontWeight:"700",padding:"7px 12px",borderRadius:"999px",border:`1px solid ${on?C.ink:C.line}`,background:on?C.ink:C.w,color:on?C.w:C.sub,cursor:"pointer"},onclick:()=>{mode=k;drawChips();load();}},lb));});};
+  drawChips();
+  const qEl=h("input",{type:"text",placeholder:"🔍 가맹점·메모 검색",style:{width:"100%",border:`1px solid ${C.line}`,borderRadius:"10px",padding:"9px 11px",fontSize:"13px",marginBottom:"8px"}});
+  let qt;qEl.oninput=()=>{clearTimeout(qt);qt=setTimeout(()=>{q=qEl.value.trim();load();},350);};
+  head.append(qEl,chipRow);
+  const bar=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",fontSize:"11.5px",color:C.sub,paddingBottom:"6px"}});
+  head.append(bar);
+  // 목록 + 하단 액션바
+  const body=h("div",{style:{flex:"1",overflowY:"auto",padding:"6px 14px 12px"}});
+  const foot=h("div",{style:{flexShrink:"0",borderTop:`1px solid ${C.line}`,padding:"10px 14px",background:"#FBFAF7",display:"none"}});
+  const reload=async()=>{await load();};
+  const drawFoot=()=>{
+    foot.style.display=sel.size?"block":"none";
+    if(!sel.size)return;
+    foot.innerHTML="";
+    const picked=()=>rows.filter(r=>sel.has(r.id));
+    const doBulk=async(label,patch)=>{
+      const list=picked();if(!list.length)return;
+      const before=list.map(r=>({id:r.id,before:Object.fromEntries(Object.keys(patch).map(k=>[k,r[k]]))}));
+      const ids=list.map(r=>r.id);
+      const{error}=await sb.from("transactions").update(patch).in("id",ids);
+      if(error){toast("실패: "+error.message,false);return;}
+      touched=true;const e=pushUndo(label+` (${list.length}건)`,before,"update");
+      sel.clear();await load();toastUndo(`✅ ${list.length}건 ${label}`,e,reload);
+    };
+    const btn=(lb,fn,col)=>h("button",{style:{flex:"1",minWidth:"0",fontSize:"12px",fontWeight:"700",padding:"10px 6px",borderRadius:"10px",border:`1px solid ${col||C.line}`,background:C.w,color:col||C.ink,cursor:"pointer"},onclick:fn},lb);
+    foot.append(h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"8px"}},
+      h("span",{style:{fontSize:"12.5px",fontWeight:"800",color:C.brand}},`${sel.size}건 선택됨`),
+      h("button",{style:{fontSize:"11.5px",color:C.sub,background:"transparent",border:"none",cursor:"pointer"},onclick:()=>{sel.clear();draw();}},"선택 해제")));
+    foot.append(h("div",{style:{display:"flex",gap:"6px",marginBottom:"6px"}},
+      btn("🏷️ 태그 붙이기",async()=>{
+        const list=picked();if(!list.length)return;
+        const v=(prompt("붙일 태그 (예: 고양이병원, 제주여행, 이사)\n같은 태그끼리 '이벤트'로 묶여서 총액·N빵 정산을 할 수 있어요","")||"").trim().replace(/[#\s]/g,"");
+        if(!v||SYS_TAGS.test(v))return;
+        const before=list.map(r=>({id:r.id,before:{memo:r.memo}}));
+        let done=0;
+        for(const r of list){
+          if(new RegExp("#"+v+"(?![\\w가-힣])").test(r.memo||""))continue;
+          const nm=(((r.memo||"").trim())+" #"+v).trim();
+          const{error}=await sb.from("transactions").update({memo:nm}).eq("id",r.id);
+          if(!error)done++;
+        }
+        touched=true;const e=pushUndo(`태그 #${v} (${done}건)`,before,"update");
+        sel.clear();await load();
+        toastUndo(`🏷️ #${v} 태그 ${done}건 — 이벤트로 묶였어요`,e,reload);
+      },"#8B4FB2"),
+      btn("📂 이벤트 보기",()=>{ov.remove();showEventHub();},"#8B4FB2")));
+    foot.append(h("div",{style:{display:"flex",gap:"6px",marginBottom:"6px"}},
+      btn("🗂️ 카테고리",()=>{
+        const ovc=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.5)",display:"flex",alignItems:"center",justifyContent:"center",padding:"18px",zIndex:"80"}});
+        const box=h("div",{style:{width:"100%",maxWidth:"420px",background:C.w,borderRadius:"18px",padding:"18px",maxHeight:"70vh",overflowY:"auto"}});
+        box.append(h("div",{style:{fontSize:"14px",fontWeight:"800",marginBottom:"10px"}},`${sel.size}건을 어느 카테고리로?`));
+        const wrap=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"7px"}});
+        CATS.forEach(c=>wrap.append(h("button",{style:{fontSize:"12.5px",padding:"8px 11px",borderRadius:"999px",border:`1px solid ${C.line}`,background:C.w,cursor:"pointer"},onclick:async()=>{ovc.remove();await doBulk(`카테고리 → ${c.n}`,{category:c.n});}},c.i+" "+c.n)));
+        box.append(wrap,h("button",{style:{width:"100%",marginTop:"12px",fontSize:"12.5px",color:C.sub,background:"transparent",border:`1px solid ${C.line}`,borderRadius:"10px",padding:"10px",cursor:"pointer"},onclick:()=>ovc.remove()},"취소"));
+        ovc.onclick=e=>{if(e.target===ovc)ovc.remove();};ovc.append(box);document.body.append(ovc);
+      }),
+      btn("👤 개인",()=>doBulk("계정 → 개인",{account:"개인",household_id:null})),
+      btn("🤝 공용",()=>doBulk("계정 → 공용",{account:"공용",household_id:S.householdId||null}))));
+    foot.append(h("div",{style:{display:"flex",gap:"6px"}},
+      btn("⇄ 이체로",()=>doBulk("유형 → 이체",{type:"이체"}),C.sub),
+      btn("💳 카드대금",()=>doBulk("유형 → 카드대금",{type:"카드대금"}),C.sub),
+      btn("🗑️ 삭제",async()=>{
+        const list=picked();if(!confirm(`${list.length}건을 삭제할까요?\n(실행 취소로 되돌릴 수 있어요)`))return;
+        const ids=list.map(r=>r.id);
+        const{error}=await sb.from("transactions").delete().in("id",ids);
+        if(error){toast("삭제 실패: "+error.message,false);return;}
+        touched=true;const e=pushUndo(`거래 삭제`,list,"delete");
+        sel.clear();await load();toastUndo(`🗑️ ${list.length}건 삭제`,e,reload);
+      },C.over)));
+  };
+  const draw=()=>{
+    body.innerHTML="";
+    if(loading){body.append(h("div",{class:"center"},h("div",{class:"spin"})));return;}
+    if(!rows.length){body.append(empty(mode==="review"?"확인 필요한 거래가 없어요! 👍":"거래가 없어요."));bar.innerHTML="";drawFoot();return;}
+    bar.innerHTML="";
+    const allOn=rows.every(r=>sel.has(r.id));
+    bar.append(h("button",{style:{fontSize:"11.5px",fontWeight:"700",color:C.brand,background:C.soft,border:"none",borderRadius:"7px",padding:"5px 9px",cursor:"pointer"},onclick:()=>{if(allOn)sel.clear();else rows.forEach(r=>sel.add(r.id));draw();}},allOn?"전체 해제":"전체 선택"),
+      h("span",{},`${rows.length}건 표시${mode==="review"?" · 카테고리 '기타'거나 사용처 없는 거래":""}`));
+    rows.forEach(t=>{
+      const on=sel.has(t.id),c=CM[t.category]||CM["기타"],k=kindOf(t.type);
+      const row=h("div",{style:{display:"flex",alignItems:"center",gap:"10px",padding:"9px 8px",borderRadius:"10px",background:on?C.soft:"transparent",border:`1px solid ${on?C.brand:"transparent"}`,cursor:"pointer",marginBottom:"2px"},
+        onclick:()=>{if(on)sel.delete(t.id);else sel.add(t.id);draw();}},
+        h("div",{style:{width:"19px",height:"19px",borderRadius:"6px",border:`2px solid ${on?C.brand:C.line}`,background:on?C.brand:C.w,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontSize:"12px",fontWeight:"800",flexShrink:"0"}},on?"✓":""),
+        h("span",{style:{fontSize:"15px",flexShrink:"0"}},c.i),
+        h("div",{style:{flex:"1",minWidth:"0"}},
+          h("div",{style:{fontSize:"13px",fontWeight:"600",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},t.merchant||h("span",{style:{color:C.over}},"(사용처 없음)")),
+          h("div",{style:{fontSize:"10.5px",color:C.sub,marginTop:"1px",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},`${(t.date||"").slice(5)} · ${t.account} · ${t.category||"기타"}${t.payment_method?" · "+t.payment_method:""}`)),
+        h("span",{class:"num",style:{fontSize:"12.5px",fontWeight:"700",flexShrink:"0",color:k==="income"||k==="reduce"?C.brand:C.ink}},W(t.amount)),
+        h("button",{title:"이 거래만 수정",style:{flexShrink:"0",fontSize:"11px",color:C.faint,background:"transparent",border:"none",cursor:"pointer",padding:"4px"},onclick:(ev)=>{ev.stopPropagation();showEditTxn(t,async()=>{touched=true;await load();});}},"✏️"));
+      body.append(row);
+    });
+    drawFoot(); // 선택 상태 바뀔 때마다 하단 액션바 갱신
+  };
+  const load=async()=>{
+    loading=true;draw();
+    try{
+      let qy=sb.from("transactions").select("*").order("date",{ascending:false}).limit(300);
+      if(mode==="month"){const[s,e]=mRange(S.curYm);qy=qy.gte("date",s).lte("date",e);}
+      else if(mode==="shared")qy=qy.eq("account","공용");
+      if(q)qy=qy.or(`merchant.ilike.%${q}%,memo.ilike.%${q}%`);
+      const{data,error}=await qy;
+      if(error)throw error;
+      rows=(data||[]).filter(t=>mode!=="review"||needsReview(t));
+    }catch(e){rows=[];toast("불러오기 실패: "+(e.message||e),false);}
+    loading=false;sel=new Set([...sel].filter(id=>rows.some(r=>r.id===id)));
+    draw();drawFoot();
+  };
+  sh.append(head,body,foot);ov.append(sh);document.body.append(ov);
+  load();
+}
 // ── 🧹 중복 거래 정리 (같은 날·금액·가맹점·계정이 여러 번) ──
 function showDupCleaner(){
   const ov=h("div",{style:{position:"fixed",inset:"0",background:"rgba(40,37,31,.42)",display:"flex",alignItems:"center",justifyContent:"center",padding:"16px",zIndex:"70"}});
@@ -1396,7 +1892,7 @@ function showDupCleaner(){
   let groups=[];
   const load=async()=>{
     let rows=[],from=0;
-    try{while(true){const{data,error}=await sb.from("transactions").select("id,date,amount,merchant,payment_method,account,type,memo").in("type",["소비(일시불)","소비(할부)"]).range(from,from+999);if(error)throw error;if(!data||!data.length)break;rows=rows.concat(data);if(data.length<1000)break;from+=1000;}}
+    try{while(true){const{data,error}=await sb.from("transactions").select("*").in("type",["소비(일시불)","소비(할부)"]).range(from,from+999);if(error)throw error;if(!data||!data.length)break;rows=rows.concat(data);if(data.length<1000)break;from+=1000;}}
     catch(e){body.innerHTML="";body.append(empty("불러오기 실패: "+(e.message||"오류")));return;}
     const g={};rows.forEach(t=>{const k=[t.date,t.amount,(t.merchant||"").trim(),t.account].join("|");(g[k]=g[k]||[]).push(t);});
     groups=Object.values(g).filter(rs=>rs.length>=2).sort((a,b)=>Number(b[0].amount)-Number(a[0].amount));
@@ -1423,17 +1919,21 @@ function showDupCleaner(){
                   const btn=ev.currentTarget;btn.textContent="…";btn.disabled=true;
                   try{await deleteRowChecked("transactions",t.id);}
                   catch(error){btn.textContent="삭제";btn.disabled=false;toast("삭제 실패: "+(error?.message||error),false);mascotEvent("retry_calm",{character:"mayo"});return;}
-                  touched=true;const gi=groups.indexOf(rs);rs.splice(i,1);if(rs.length<2)groups.splice(gi,1);draw();toast("🗑️ 1건 삭제");
+                  touched=true;const und=pushUndo(`중복 삭제 · ${t.merchant||"거래"}`,[t],"delete");
+                  const gi=groups.indexOf(rs);rs.splice(i,1);if(rs.length<2)groups.splice(gi,1);draw();
+                  toastUndo("🗑️ 1건 삭제",und,async()=>{await load();});
                 }},"삭제"));
         gEl.append(rowEl);
       });
       if(rs.length>2)gEl.append(h("button",{style:{width:"100%",marginTop:"6px",fontSize:"11.5px",fontWeight:"700",color:C.over,background:"transparent",border:`1px dashed ${C.over}`,borderRadius:"8px",padding:"7px",cursor:"pointer"},onclick:async(ev)=>{
         if(!confirm(`이 그룹에서 '유지' 1건 빼고 ${rs.length-1}건을 모두 삭제할까요?`))return;
         const btn=ev.currentTarget;btn.disabled=true;btn.textContent="삭제 중…";
-        const dels=rs.slice(1).map(x=>x.id);
+        const delRows=rs.slice(1);const dels=delRows.map(x=>x.id);
         try{await deleteRowsChecked(sb.from("transactions").delete().in("id",dels),dels);}
         catch(error){if(error?.deletedIds?.length)touched=true;toast(error?.deletedIds?.length?"일부만 삭제돼 목록을 다시 확인했어요.":"일괄 삭제에 실패했어요. 다시 시도해주세요.",false);mascotEvent("retry_calm",{character:"mayo"});await load();return;}
-        touched=true;const gi=groups.indexOf(rs);groups.splice(gi,1);draw();toast(`🗑️ ${dels.length}건 삭제`);
+        touched=true;const und=pushUndo(`중복 일괄삭제 · ${rs[0].merchant||"거래"}`,delRows,"delete");
+        const gi=groups.indexOf(rs);groups.splice(gi,1);draw();
+        toastUndo(`🗑️ ${dels.length}건 삭제`,und,async()=>{await load();});
       }},`이 그룹 ${rs.length-1}건 한번에 삭제`));
       body.append(gEl);
     });
@@ -2732,6 +3232,27 @@ function buildCatBudgetCombined(){
   spendCard.insertBefore(h("div",{style:{height:"10px",borderBottom:`1px solid ${C.line}`,marginBottom:"10px"}}),anchor);
   return spendCard;
 }
+// ── 🏷️ 이벤트 카드 (지출 탭) — 태그 붙은 게 있으면 표시 ──
+function buildEventCard(){
+  const byTag={};
+  (S.txns||[]).forEach(t=>{if(kindOf(t.type)!=="spend")return;tagsOf(t).forEach(tg=>{byTag[tg]=(byTag[tg]||0)+(Number(t.amount)||0);});});
+  const list=Object.entries(byTag).sort((a,b)=>b[1]-a[1]);
+  const s=sec("🏷️ 이벤트",h("button",{style:{fontSize:"11.5px",fontWeight:"700",color:"#8B4FB2",background:"#F3ECF9",border:"none",borderRadius:"8px",padding:"5px 10px",cursor:"pointer"},onclick:()=>showEventHub()},"전체 보기 ›"));
+  if(!list.length){
+    s.append(h("div",{style:{fontSize:"12px",color:C.sub,lineHeight:"1.7",padding:"4px 2px 8px"}},
+      "고양이 병원비·여행·이사처럼 ",h("b",{},"한 사건에 계속 나가는 돈"),"을 태그로 묶어 총액을 추적하고, 다른 사람과 N빵해서 카톡으로 정산 요청까지 보낼 수 있어요."));
+    s.append(h("button",{style:{width:"100%",fontSize:"12.5px",fontWeight:"700",color:"#8B4FB2",background:C.w,border:`1px dashed #8B4FB2`,borderRadius:"11px",padding:"11px",cursor:"pointer"},onclick:()=>showCleanup({mode:"month"})},"🏷️ 거래 골라서 태그 붙이기"));
+    return s;
+  }
+  list.slice(0,5).forEach(([tg,amt])=>{
+    s.append(h("div",{style:{display:"flex",alignItems:"center",gap:"10px",padding:"10px 4px",borderBottom:`1px solid ${C.line}`,cursor:"pointer"},onclick:()=>showEventDetail(tg)},
+      h("span",{style:{fontSize:"13px",fontWeight:"800",color:"#8B4FB2",flex:"1",minWidth:"0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}},"#"+tg),
+      h("span",{class:"num",style:{fontSize:"13.5px",fontWeight:"700"}},W(amt)),
+      h("span",{style:{fontSize:"12px",color:C.faint}},"›")));
+  });
+  s.append(h("div",{style:{fontSize:"10.5px",color:C.faint,marginTop:"8px",textAlign:"right"}},"이번 달 기준 · 탭하면 N빵·공유"));
+  return s;
+}
 // ── 🎯 지출 탭 히어로: 실질 총지출(개인+공용 내 몫) + 무지출 + 6개월 추이 ──
 function buildSpendHero(){
   const st=calcStatsFor(S.txns),prevSt=calcStatsFor(S.prevTxns),cfg=getSharedCfg();
@@ -2784,14 +3305,73 @@ function buildSpendHero(){
 }
 function buildSpend(){
   const st=calcStatsFor(S.txns),prevSt=calcStatsFor(S.prevTxns);
-  const cards=[buildSpendHero(),buildNextMonthBill(),buildCardSpend(),buildSubscriptions(),buildCatBudgetCombined(),buildFoodAnalysis(),buildCatReport(),buildShoppingList(),buildExcludeSuggest(),buildRecent(),...buildMovedCards("spend")].filter(Boolean);
+  const cards=[buildSpendHero(),buildEventCard(),buildNextMonthBill(),buildCardSpend(),buildSubscriptions(),buildCatBudgetCombined(),buildFoodAnalysis(),buildCatReport(),buildShoppingList(),buildExcludeSuggest(),buildRecent(),...buildMovedCards("spend")].filter(Boolean);
   return reorderCards("spend",cards);
+}
+// ── 🗂️ 정리 필요 배너 (확인 필요한 거래가 쌓였을 때만) ──
+function buildCleanupBanner(){
+  const need=(S.txns||[]).filter(t=>kindOf(t.type)==="spend"&&(((t.category||"기타")==="기타")||!(t.merchant||"").trim()||/#단축어입력/.test(t.memo||"")));
+  if(need.length<3)return null;
+  const el=h("div",{style:{background:"#FFFBEE",border:`1px solid ${C.warn}`,borderRadius:"16px",padding:"13px 15px",marginTop:"12px",display:"flex",alignItems:"center",gap:"11px",cursor:"pointer"},onclick:()=>showCleanup({mode:"review"})},
+    h("span",{style:{fontSize:"20px",flexShrink:"0"}},"🗂️"),
+    h("div",{style:{flex:"1",minWidth:"0"}},
+      h("div",{style:{fontSize:"13px",fontWeight:"800",color:"#8A6D1B"}},`정리할 거래 ${need.length}건`),
+      h("div",{style:{fontSize:"11px",color:"#8A6D1B",marginTop:"2px",lineHeight:"1.4"}},"카테고리가 '기타'거나 사용처가 없어요 — 골라서 한 번에 고쳐요")),
+    h("span",{style:{fontSize:"13px",color:"#8A6D1B",flexShrink:"0",fontWeight:"800"}},"정리 ›"));
+  return el;
+}
+// ── 💵 월말 예상 잔액 (이대로 가면 얼마 남나) ──
+function buildForecast(){
+  const _t=td();if(S.curYm!==ym(_t))return null; // 이번 달만 예측
+  const st=calcStatsFor(S.txns),cfg=getSharedCfg(),ratio=(cfg.ratio||50)/100;
+  const spent=st.pNet+Math.round(st.cNet*ratio);
+  if(spent<=0&&st.income<=0)return null;
+  const dayNow=Number(_t.slice(8,10));
+  const lastDay=new Date(Number(S.curYm.slice(0,4)),Number(S.curYm.slice(5,7)),0).getDate();
+  const daysLeft=Math.max(0,lastDay-dayNow);
+  let fixedLeft=0,fixedPassed=0;
+  (S.fixedCosts||[]).filter(f=>f.is_active!==false).forEach(f=>{
+    const d=Number(f.billing_day)||0;
+    let amt=Number(f.amount||0);try{amt=myShareAmount(f);}catch(e){}
+    if(d>dayNow)fixedLeft+=amt;else fixedPassed+=amt;
+  });
+  const varDaily=dayNow>0?Math.max(0,spent-fixedPassed)/dayNow:0;
+  const projected=Math.round(spent+fixedLeft+varDaily*daysLeft);
+  const leftover=st.income-projected-st.save;
+  const pct=st.income>0?Math.min(100,Math.round(projected/st.income*100)):0;
+  const ok=leftover>=0;
+  const s=sec("💵 월말 예상",h("span",{style:{fontSize:"11px",color:C.faint}},daysLeft>0?`${daysLeft}일 남음`:"이번 달 마지막 날"));
+  s.append(h("div",{style:{display:"flex",alignItems:"flex-end",justifyContent:"space-between",marginBottom:"10px"}},
+    h("div",{},
+      h("div",{style:{fontSize:"11.5px",color:C.sub,marginBottom:"4px"}},ok?"이대로 가면 월말에":"이대로 가면 월말에"),
+      h("div",{class:"num",style:{fontSize:"27px",fontWeight:"800",letterSpacing:"-.03em",lineHeight:"1.1",color:ok?C.brand:C.over}},`${ok?"":"−"}${W(Math.abs(leftover)).slice(1)}`),
+      h("div",{style:{fontSize:"11px",color:ok?C.brand:C.over,fontWeight:"700",marginTop:"3px"}},ok?"남을 것 같아요 🌱":"부족할 것 같아요 ⚠️")),
+    h("div",{style:{textAlign:"right",flexShrink:"0"}},
+      h("div",{style:{fontSize:"10px",color:C.faint}},"예상 총지출"),
+      h("div",{class:"num",style:{fontSize:"14px",fontWeight:"800"}},W(projected)),
+      st.income>0?h("div",{style:{fontSize:"10px",color:C.faint,marginTop:"2px"}},`수입의 ${pct}%`):"")));
+  if(st.income>0){
+    s.append(h("div",{style:{height:"7px",background:"#EFEDE7",borderRadius:"999px",overflow:"hidden",marginBottom:"9px"}},
+      h("div",{style:{width:Math.min(100,pct)+"%",height:"100%",background:pct>=100?C.over:pct>=85?C.warn:C.brand,borderRadius:"999px"}})));
+  }
+  const cell=(lbl,v,col)=>h("div",{style:{flex:"1",textAlign:"center",background:"#F6F4EF",borderRadius:"10px",padding:"8px 4px"}},h("div",{style:{fontSize:"9.5px",color:C.faint,marginBottom:"2px"}},lbl),h("div",{class:"num",style:{fontSize:"12px",fontWeight:"800",color:col||C.ink}},v));
+  s.append(h("div",{style:{display:"flex",gap:"6px"}},
+    cell("지금까지",W(spent)),
+    cell("남은 고정비",W(Math.round(fixedLeft)),fixedLeft>0?C.warn:C.ink),
+    cell("하루 평균",W(Math.round(varDaily)))));
+  if(daysLeft>0&&st.income>0){
+    const budgetLeft=st.income-st.save-spent-fixedLeft;
+    const perDay=Math.floor(budgetLeft/Math.max(1,daysLeft));
+    s.append(h("div",{style:{fontSize:"11.5px",color:perDay>=0?C.sub:C.over,marginTop:"9px",lineHeight:"1.5",background:perDay>=0?"#F6F4EF":"#FEF2EE",borderRadius:"9px",padding:"9px 11px"}},
+      perDay>=0?`💡 남은 ${daysLeft}일 동안 하루 ${W(perDay)} 이하로 쓰면 흑자예요`:`⚠️ 이미 예산을 넘겨서, 남은 ${daysLeft}일은 최대한 아껴야 해요`));
+  }
+  return s;
 }
 function buildHome(){
   const st=calcStatsFor(S.txns);
   const prevSt=calcStatsFor(S.prevTxns);
   const cfg=getSharedCfg();
-  const homeCards=[buildBudgetStatus(),buildMonthSettle(st,prevSt,cfg),buildUpcomingBills(),buildInsight(st,prevSt),buildCategorySpend()].filter(Boolean);
+  const homeCards=[buildCleanupBanner(),buildBudgetStatus(),buildMonthSettle(st,prevSt,cfg),buildForecast(),buildUpcomingBills(),buildInsight(st,prevSt),buildCategorySpend()].filter(Boolean);
   return reorderCards("home",[...homeCards,...buildMovedCards("home")]);
 }
 
@@ -4049,7 +4629,31 @@ function showEditTxn(t, onDone){
   let isTransferE=/#이체/.test(t.memo||"")||isInternalTransfer(t);
   const trToggle=h("button",{type:"button",style:{width:"100%",marginTop:"9px",fontSize:"13px",fontWeight:"700",padding:"11px",borderRadius:"11px",border:`1px solid ${isTransferE?C.brand:C.line}`,background:isTransferE?"#EEF6F1":C.w,color:isTransferE?C.brand:C.sub,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:"6px"}},isTransferE?"⇄ 이체로 표시됨 (지출·수입에서 제외)":"⇄ 이 거래를 이체로 표시");
   trToggle.onclick=()=>{isTransferE=!isTransferE;trToggle.textContent=isTransferE?"⇄ 이체로 표시됨 (지출·수입에서 제외)":"⇄ 이 거래를 이체로 표시";trToggle.style.border=`1px solid ${isTransferE?C.brand:C.line}`;trToggle.style.background=isTransferE?"#EEF6F1":C.w;trToggle.style.color=isTransferE?C.brand:C.sub;};
-  const moWrap=h("div",{},mo,trToggle);
+  // 🏷️ 태그 (메모의 #태그로 저장 — 여행·이사 등 이벤트별 묶어보기)
+  const SYS_TAG=SYS_TAGS; // 전역 시스템 태그 규칙 재사용 (#이체·#분할 등은 사용자 태그 아님)
+  const tagRow=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"6px",marginTop:"7px"}});
+  const hasTag=(tg)=>new RegExp("#"+tg+"(?![\\w가-힣])").test(mo.value||"");
+  const toggleTag=(tg)=>{
+    if(hasTag(tg))mo.value=(mo.value||"").replace(new RegExp("\\s*#"+tg+"(?![\\w가-힣])","g"),"").trim();
+    else mo.value=((mo.value||"").trim()+" #"+tg).trim();
+    drawTags();
+  };
+  const drawTags=()=>{
+    tagRow.innerHTML="";
+    const found={};
+    (S.txns||[]).forEach(x=>{const m=(x.memo||"").match(/#([가-힣A-Za-z0-9_]+)/g)||[];m.forEach(s=>{const tg=s.slice(1);if(!SYS_TAG.test(tg))found[tg]=(found[tg]||0)+1;});});
+    const mine=((mo.value||"").match(/#([가-힣A-Za-z0-9_]+)/g)||[]).map(s=>s.slice(1)).filter(tg=>!SYS_TAG.test(tg));
+    const list=[...new Set([...mine,...Object.keys(found).sort((a,b)=>found[b]-found[a]).slice(0,7)])];
+    tagRow.append(h("span",{style:{fontSize:"11px",fontWeight:"700",color:C.sub,alignSelf:"center",marginRight:"2px"}},"🏷️"));
+    list.forEach(tg=>{const on=hasTag(tg);
+      tagRow.append(h("button",{type:"button",style:{fontSize:"11.5px",fontWeight:"700",padding:"5px 10px",borderRadius:"999px",border:`1px solid ${on?"#8B4FB2":C.line}`,background:on?"#F3ECF9":C.w,color:on?"#8B4FB2":C.sub,cursor:"pointer"},onclick:()=>toggleTag(tg)},"#"+tg));});
+    tagRow.append(h("button",{type:"button",style:{fontSize:"11.5px",fontWeight:"700",padding:"5px 10px",borderRadius:"999px",border:`1px dashed ${C.line}`,background:C.w,color:C.faint,cursor:"pointer"},onclick:()=>{
+      const v=(prompt("새 태그 이름 (예: 제주여행, 이사)","")||"").trim().replace(/[#\s]/g,"");
+      if(v&&!SYS_TAG.test(v))toggleTag(v);
+    }},"＋ 태그"));
+  };
+  drawTags();
+  const moWrap=h("div",{},mo,tagRow,trToggle);
 
   const accRow=h("div",{style:{display:"flex",gap:"8px"}});
   const drawAcc=()=>{accRow.innerHTML="";["개인","공용"].forEach(a=>{const b=h("button",{style:{flex:"1",fontSize:"14px",fontWeight:"600",padding:"11px",borderRadius:"10px",border:`1px solid ${selAcc===a?C.brand:C.line}`,background:selAcc===a?C.soft:C.w,color:selAcc===a?C.brand:C.sub,cursor:"pointer"},onclick:()=>{selAcc=a;drawAcc();}},a);accRow.append(b);});};
@@ -4142,11 +4746,13 @@ function showEditTxn(t, onDone){
 
   const delBtn=h("button",{style:{padding:"14px 20px",borderRadius:"13px",border:`1px solid ${C.over}`,color:C.over,fontSize:"15px",fontWeight:"700",cursor:"pointer"}},"🗑️ 삭제");
   delBtn.onclick=async()=>{
-    if(!confirm("이 거래를 삭제할까요?"))return;
+    if(!confirm("이 거래를 삭제할까요?\n(실행 취소로 되돌릴 수 있어요)"))return;
     delBtn.disabled=true;delBtn.textContent="삭제 중…";
     try{await deleteRowChecked("transactions",t.id);}
     catch(error){dlog("[거래삭제실패]",error);alert("삭제 실패: "+(error?.message||error));delBtn.disabled=false;delBtn.textContent="🗑️ 다시 삭제";mascotEvent("retry_calm",{character:"mayo"});return;}
+    const und=pushUndo(`거래 삭제 · ${t.merchant||t.category||"거래"}`,[t],"delete");
     ov.remove();if(onDone)await onDone();
+    toastUndo("🗑️ 삭제했어요",und,onDone);
   };
 
   sh.append(
@@ -4161,6 +4767,10 @@ function showEditTxn(t, onDone){
     origDateBadge,
     dutchSlot,
     dutchMakeSlot,
+    (kindOf(t.type)==="spend"&&!isInternalTransfer(t)&&Number(t.amount)>=2)
+      ? h("button",{style:{width:"100%",marginBottom:"12px",fontSize:"12.5px",fontWeight:"700",padding:"10px",borderRadius:"10px",border:`1px dashed ${C.line}`,background:C.w,color:C.sub,cursor:"pointer",textAlign:"left"},
+          onclick:()=>{ov.remove();showSplitTxn(t,onDone);}},"✂️ 이 거래 나누기 (공용+개인 같이 샀을 때)")
+      : "",
     h("div",{style:{marginBottom:"14px"}},lbl("금액"),h("div",{style:{display:"flex",alignItems:"center",border:`1px solid ${C.line}`,borderRadius:"12px",padding:"10px 14px"}},h("span",{style:{fontSize:"22px",fontWeight:"700",color:C.faint,marginRight:"6px"}},"₩"),amtEl),amtPrevE),
     lbl("계정"),h("div",{style:{marginBottom:"13px"}},accRow),
     lbl("💳 실제 결제수단 (카드·계좌)"),h("div",{style:{marginBottom:"6px"}},payWrapE),
@@ -4168,7 +4778,7 @@ function showEditTxn(t, onDone){
     lbl("유형"),h("div",{style:{marginBottom:"13px"}},typ),
     lbl("카테고리"),h("div",{style:{marginBottom:"13px"}},catWrap),
     h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px",marginBottom:"13px"}},h("div",{},lbl("사용처"),mer),h("div",{},lbl("날짜"),dt)),
-    h("div",{style:{marginBottom:"16px"}},lbl("메모"),mo),
+    h("div",{style:{marginBottom:"16px"}},lbl("메모 · 태그"),moWrap),
     h("div",{style:{display:"flex",gap:"10px"}},saveBtn,delBtn)
   );
   ov.append(sh);document.body.append(ov);
