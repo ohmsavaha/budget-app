@@ -455,6 +455,23 @@ const setApp=(...nodes)=>{app.innerHTML="";nodes.flat().filter(Boolean).forEach(
 
 sb.auth.getSession().then(({data})=>{S.session=data.session;render();if(S.session)setTimeout(()=>autoSnapshot(),2500);});
 sb.auth.onAuthStateChange((_,s)=>{S.session=s;render();});
+/* v132 (2026-11-30 정근 승인) 계산 설정 서버 저장: 기기마다 따로이던 설정을 내 계정(user_settings)에도 같이 둠.
+   ① 이 기기에서 직접 정한 값은 절대 덮어쓰지 않음 — 서버 값은 '이 기기에 없던 키'와 '전에 서버에서 받아 온 뒤 이 기기에서 안 고친 키'에만 씀
+   ② 이 기기에서 바뀌면 서버에 합쳐 올림(다른 키는 그대로) ③ API 키·카드 배치·메모 같은 건 안 올림 */
+const SET_SYNC_KEYS=["spend_exclude","spend_fixed","shared_cfg","cat_budgets","classify_rules","card_groups"];
+const SET_SYNC_PREFIX=["fcshare:","fcvar:","fcsub:"];
+const setSyncOk=(k)=>!!k&&(SET_SYNC_KEYS.includes(k)||SET_SYNC_PREFIX.some(p=>k.startsWith(p)));
+const _lsSet=Storage.prototype.setItem;
+const SETSYNC={t:0,ready:false,uid:null,busy:false,at:0};
+const setSyncSrvGet=()=>{try{return JSON.parse(localStorage.getItem("setsync_srv")||"[]");}catch{return[];}};
+const setSyncSrvPut=(a)=>{try{_lsSet.call(localStorage,"setsync_srv",JSON.stringify(a));}catch{}};
+Storage.prototype.setItem=function(k,v){_lsSet.call(this,k,v);try{if(this===window.localStorage&&setSyncOk(String(k))){const a=setSyncSrvGet();if(a.includes(String(k)))setSyncSrvPut(a.filter(x=>x!==String(k)));if(SETSYNC.ready){clearTimeout(SETSYNC.t);SETSYNC.t=setTimeout(setSyncPush,1500);}}}catch{}};
+function setSyncSnap(){const o={},srvOnly=setSyncSrvGet();try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(setSyncOk(k)&&!srvOnly.includes(k)){const v=localStorage.getItem(k);if(v!=null)o[k]=v;}}}catch{}return o;}
+async function setSyncPush(){if(!SETSYNC.uid||SETSYNC.busy)return;SETSYNC.busy=true;try{const mine=setSyncSnap();const{data:cur,error:e1}=await sb.from("user_settings").select("data").eq("user_id",SETSYNC.uid).maybeSingle();if(e1)throw e1;const old=(cur&&cur.data)||{};const merged=Object.assign({},old,mine);if(cur&&JSON.stringify(merged)===JSON.stringify(old))return;const{error:e2}=await sb.from("user_settings").upsert({user_id:SETSYNC.uid,data:merged,device:String(navigator.userAgent||"").slice(0,60),updated_at:new Date().toISOString()},{onConflict:"user_id"});if(e2)throw e2;}catch(e){dlog("settings push",e);}finally{SETSYNC.busy=false;}}
+async function setSyncPull(uid){if(!uid)return;if(SETSYNC.uid&&SETSYNC.uid!==uid){SETSYNC.ready=false;}SETSYNC.uid=uid;SETSYNC.at=Date.now();let n=0;try{const{data,error}=await sb.from("user_settings").select("data").eq("user_id",uid).maybeSingle();if(!error){const srv=(data&&data.data)||{},srvOnly=setSyncSrvGet();for(const k of Object.keys(srv)){if(!setSyncOk(k)||typeof srv[k]!=="string")continue;const cur=localStorage.getItem(k);if(cur==null||(srvOnly.includes(k)&&cur!==srv[k])){_lsSet.call(localStorage,k,srv[k]);if(!srvOnly.includes(k))srvOnly.push(k);n++;}}setSyncSrvPut(srvOnly);}}catch(e){dlog("settings pull",e);}SETSYNC.ready=true;await setSyncPush();if(n)render();}
+sb.auth.onAuthStateChange((ev,s)=>{if(s&&s.user&&s.user.id){if(SETSYNC.uid!==s.user.id)setTimeout(()=>setSyncPull(s.user.id),1200);}else{SETSYNC.uid=null;SETSYNC.ready=false;}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&SETSYNC.uid&&Date.now()-SETSYNC.at>60000)setSyncPull(SETSYNC.uid);});
+setInterval(()=>{if(SETSYNC.uid&&Date.now()-SETSYNC.at>30*60000)setSyncPull(SETSYNC.uid);},5*60000);
 
 function render(){
   if(S.session===undefined){setApp(h("div",{class:"center"},h("div",{class:"spin"})));return;}
@@ -695,7 +712,7 @@ function renderDash(){
     h("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:"16px"}},
       h("div",{style:{display:"flex",alignItems:"center",gap:"9px"}},
         h("span",{style:{fontSize:"21px"}},SN[Number(S.curYm.split("-")[1])]||"📒"),
-        h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v131"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
+        h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v132"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
       ),
       h("div",{style:{display:"flex",alignItems:"center",gap:"4px",background:C.w,border:`1px solid ${C.line}`,borderRadius:"999px",padding:"3px 4px"}},prevBtn,todayBtn,nextBtn)
     ),
