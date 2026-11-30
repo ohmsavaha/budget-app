@@ -472,6 +472,8 @@ async function setSyncPull(uid){if(!uid)return;if(SETSYNC.uid&&SETSYNC.uid!==uid
 sb.auth.onAuthStateChange((ev,s)=>{if(s&&s.user&&s.user.id){if(SETSYNC.uid!==s.user.id)setTimeout(()=>setSyncPull(s.user.id),1200);}else{SETSYNC.uid=null;SETSYNC.ready=false;}});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&SETSYNC.uid&&Date.now()-SETSYNC.at>60000)setSyncPull(SETSYNC.uid);});
 setInterval(()=>{if(SETSYNC.uid&&Date.now()-SETSYNC.at>30*60000)setSyncPull(SETSYNC.uid);},5*60000);
+/* v133: 비서실 PC 돈 요약이 "설정 미확인"일 때 이 앱의 설정 받기를 한 번 부를 수 있게(받기만 · 내 계정 안) */
+window.__setSyncPull=()=>SETSYNC.uid?setSyncPull(SETSYNC.uid):Promise.resolve();
 
 function render(){
   if(S.session===undefined){setApp(h("div",{class:"center"},h("div",{class:"spin"})));return;}
@@ -712,7 +714,7 @@ function renderDash(){
     h("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:"16px"}},
       h("div",{style:{display:"flex",alignItems:"center",gap:"9px"}},
         h("span",{style:{fontSize:"21px"}},SN[Number(S.curYm.split("-")[1])]||"📒"),
-        h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v132"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
+        h("div",{},h("div",{style:{fontSize:"11.5px",color:C.sub}},"🐾 나의 가계부 · v133"),h("div",{style:{fontSize:"16.5px",fontWeight:"800",letterSpacing:"-.01em",cursor:"pointer",display:"flex",alignItems:"center",gap:"4px"},onclick:()=>showMonthPicker()},yml(S.curYm),h("span",{style:{fontSize:"10px",color:C.faint}},"▾")))
       ),
       h("div",{style:{display:"flex",alignItems:"center",gap:"4px",background:C.w,border:`1px solid ${C.line}`,borderRadius:"999px",padding:"3px 4px"}},prevBtn,todayBtn,nextBtn)
     ),
